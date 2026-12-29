@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen time</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#202124;--dim:#6b6b70;--line:#e3e1dc;--bar:#4f6bd8;--warn:#c2410c}
+@media(prefers-color-scheme:dark){:root{--bg:#161618;--card:#202023;--ink:#ececee;--dim:#9b9ba3;--line:#323237;--bar:#8298f0;--warn:#fb923c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:860px;margin:auto;padding:20px 14px 60px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+button{cursor:pointer}
+.big{font-size:34px;font-weight:650}
+.dim{color:var(--dim);font-size:13px}
+.warn{color:var(--warn)}
+.app{margin:8px 0}
+.app summary{cursor:pointer;list-style:none}
+.head{display:flex;justify-content:space-between;gap:10px}
+.track{background:var(--line);border-radius:5px;height:8px;margin-top:4px}
+.fill{background:var(--bar);border-radius:5px;height:8px;min-width:3px}
+.sub{margin:6px 0 0 14px;font-size:13px;color:var(--dim);overflow-wrap:anywhere}
+.cols{display:flex;gap:3px;align-items:flex-end;height:120px}
+.col{flex:1;background:var(--bar);border-radius:4px 4px 0 0;min-height:1px}
+.scroll{overflow:auto;max-height:420px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.t{overflow-wrap:anywhere}
+.deleted td{text-decoration:line-through;opacity:.55}
+.tag{border:1px solid var(--warn);color:var(--warn);border-radius:5px;padding:0 5px;font-size:11px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="lock" hidden>
+  <h1>Screen time</h1>
+  <form class="row" id="unlock" style="margin-top:14px">
+    <input type="password" id="password" placeholder="Password" required>
+    <button>Open</button>
+  </form>
+  <div class="warn" id="wrong"></div>
+</main>
+<main id="app">
+<div class="row" style="justify-content:space-between">
+  <h1>Screen time</h1>
+  <div class="row live">
+    <select id="days"><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select>
+    <input type="date" id="day">
+  </div>
+</div>
+<div class="dim" id="range"></div>
+
+<section>
+  <div class="big" id="total"></div>
+  <div class="dim" id="honesty"></div>
+  <div id="alerts"></div>
+</section>
+
+<section id="perday"><h2>Per day</h2><div class="cols" id="cols"></div><div class="dim">Hover a bar to see the date and time.</div></section>
+
+<section><h2>Where the time went</h2><div id="apps"></div></section>
+
+<section><h2>Daily limits</h2><div id="limits"></div>
+  <form class="row live" id="limitForm">
+    <input name="app" list="appNames" placeholder="App, or * for total" required>
+    <input name="minutes" type="number" min="1" max="1440" placeholder="Minutes/day" required>
+    <input name="set_by" placeholder="Set by" maxlength="40">
+    <button>Save limit</button>
+  </form>
+  <datalist id="appNames"></datalist>
+</section>
+
+<section><h2>Entries</h2>
+  <form class="row live" id="entryForm">
+    <input name="start" type="datetime-local" required>
+    <input name="app" list="appNames" placeholder="App" required>
+    <input name="title" placeholder="What you were doing">
+    <input name="minutes" type="number" min="0.1" max="1440" step="0.1" placeholder="Minutes" required>
+    <button id="save">Add entry</button>
+    <button type="button" id="cancel" hidden>Cancel</button>
+  </form>
+  <div class="scroll"><table id="entries"></table></div>
+</section>
+
+<section class="live"><h2>Share with her</h2>
+  <div class="row">
+    <label><input type="checkbox" id="titles"> include window titles (can show private messages, searches and file names)</label>
+    <button id="export">Download report</button>
+  </div>
+  <div class="dim">Saves one HTML file of the period shown above. Send it to her; it opens in any browser.</div>
+</section>
+</main>
+<script>
+const LOCKED = {"rounds": 600000, "salt": "ErLpExnzHDsjvMT6Y6hlIA==", "iv": "XvdmOIGedO9xdy54", "data": "MggKUcOTMupa6OPf2T31iJ5+IeCxi+42H5WIB0sstcTuIDGsbIehM0OG5yjylyKAyVt4Hv8V95llNOppqc3hfhVa01PADFxYfIJDylabnWWN4CUlKPJ/7rksusLJ41ifKl4eWKMUcXprSGao4GXZdR2juUDMuTyiPX1IkPrUcs7c31OOgrSNpTL95VTZsUPSRbA+99m5aEk="};
+let REPORT = /*REPORT_DATA*/null;
+const $ = id => document.getElementById(id);
+let data, editing = null;
+
+function el(tag, content, cls){
+  const node = document.createElement(tag);
+  if(content != null) node.textContent = content;
+  if(cls) node.className = cls;
+  return node;
+}
+const pad = n => String(n).padStart(2,"0");
+const localDay = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const localStamp = d => `${localDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+function fmt(s){
+  if(s < 60) return Math.round(s)+"s";
+  const m = Math.round(s/60);
+  return m < 60 ? m+"m" : Math.floor(m/60)+"h "+(m%60)+"m";
+}
+function sum(map, key, secs){ map.set(key, (map.get(key)||0)+secs); }
+const sorted = map => [...map].sort((a,b)=>b[1]-a[1]);
+const appName = a => a === "*" ? "All apps" : a;
+
+function render(){
+  const all = data.entries, kept = all.filter(e => e.mark !== "deleted");
+  const apps = new Map(), titles = new Map(), days = new Map();
+  let total = 0;
+  for(const e of kept){
+    const secs = e.end - e.start;
+    total += secs;
+    sum(apps, e.app, secs);
+    if(!titles.has(e.app)) titles.set(e.app, new Map());
+    if(e.title) sum(titles.get(e.app), e.title, secs);
+    sum(days, localDay(new Date(e.start*1000)), secs);
+  }
+  $("range").textContent = (data.days === 1 ? data.last : data.first+" to "+data.last)
+    + (data.generated ? " · report made "+data.generated : "");
+  $("total").textContent = fmt(total);
+  const count = m => all.filter(e => e.mark === m).length;
+  if(!REPORT) $("honesty").textContent = `Hand changes in this period: ${count("edited")} edited, ${count("added")} added, ${count("deleted")} deleted.`;
+
+  $("perday").hidden = data.days === 1;
+  $("cols").replaceChildren();
+  const list = [];
+  for(let i=0;i<data.days;i++){
+    const d = new Date(data.first+"T12:00"); d.setDate(d.getDate()+i);
+    list.push([localDay(d), days.get(localDay(d))||0]);
+  }
+  const top = Math.max(1, ...list.map(x=>x[1]));
+  for(const [day, secs] of list){
+    const col = el("div", null, "col");
+    col.style.height = (secs/top*100)+"%";
+    col.title = day+": "+fmt(secs);
+    $("cols").append(col);
+  }
+
+  $("apps").replaceChildren();
+  if(!apps.size) $("apps").append(el("div","Nothing recorded yet.","dim"));
+  const biggest = Math.max(1, ...apps.values());
+  for(const [app, secs] of sorted(apps)){
+    const box = el("details", null, "app"), head = el("summary"), line = el("div",null,"head");
+    line.append(el("span", app), el("span", `${fmt(secs)} · ${Math.round(secs/total*100||0)}%`));
+    const bar = el("div",null,"track"), fill = el("div",null,"fill");
+    fill.style.width = (secs/biggest*100)+"%"; bar.append(fill);
+    head.append(line, bar); box.append(head);
+    for(const [title, t] of sorted(titles.get(app)).slice(0,15)) box.append(el("div", `${fmt(t)} · ${title}`, "sub"));
+    if(!titles.get(app).size) box.append(el("div","No window titles in this view.","sub"));
+    $("apps").append(box);
+  }
+
+  $("limits").replaceChildren();
+  $("alerts").replaceChildren();
+  if(!data.limits.length) $("limits").append(el("div","No limits set.","dim"));
+  for(const l of data.limits){
+    const used = l.app === "*" ? total : (apps.get(l.app)||0);
+    const text = `${appName(l.app)}: ${l.minutes} min a day` + (l.set_by ? `, set by ${l.set_by}` : "");
+    const row = el("div", null, "row app");
+    row.append(el("span", data.days === 1 ? `${text} (used ${fmt(used)})` : text));
+    if(!REPORT){
+      const remove = el("button","Remove");
+      remove.onclick = () => post("limit", {app:l.app, minutes:0});
+      row.append(remove);
+    }
+    $("limits").append(row);
+    if(data.days === 1 && used >= l.minutes*60) $("alerts").append(el("div", `Over the limit: ${appName(l.app)}`, "warn"));
+  }
+
+  $("appNames").replaceChildren(...[...apps.keys()].map(a => Object.assign(el("option"), {value:a})));
+
+  const table = $("entries"); table.replaceChildren();
+  const header = el("tr");
+  for(const h of ["When","App","Window","Time",""]) header.append(el("th",h));
+  table.append(header);
+  // Very short flickers are left out of the list (they still count), hand changes always show.
+  for(const e of all.filter(e => e.mark || e.end-e.start >= 10).slice(0,500)){
+    const row = el("tr", null, e.mark === "deleted" ? "deleted" : "");
+    const when = new Date(e.start*1000);
+    row.append(el("td", `${localDay(when)} ${pad(when.getHours())}:${pad(when.getMinutes())}`), el("td", e.app), el("td", e.title, "t"), el("td", fmt(e.end-e.start)));
+    const last = el("td");
+    if(e.mark){
+      const tag = el("span", e.mark, "tag");
+      if(e.original){
+        const o = JSON.parse(e.original);
+        tag.title = `Was: ${o.app}, ${fmt(o.end-o.start)}, ${new Date(o.start*1000).toLocaleString()} ${o.title}`;
+        last.append(tag, el("div", `was ${o.app}, ${fmt(o.end-o.start)}`, "dim"));
+      } else last.append(tag);
+    }
+    if(!REPORT && e.mark !== "deleted"){
+      const edit = el("button","Edit"), del = el("button","Delete");
+      edit.onclick = () => startEdit(e);
+      del.onclick = () => confirm("Delete this entry? It stays visible, crossed out.") && post("delete",{id:e.id});
+      last.append(" ", edit, " ", del);
+    }
+    row.append(last); table.append(row);
+  }
+}
+
+function startEdit(e){
+  const f = $("entryForm");
+  editing = e.id;
+  f.start.value = localStamp(new Date(e.start*1000));
+  f.app.value = e.app; f.title.value = e.title;
+  f.minutes.value = Math.max(0.1, (e.end-e.start)/60).toFixed(1);
+  $("save").textContent = "Save change"; $("cancel").hidden = false;
+  f.scrollIntoView({block:"center"});
+}
+function stopEdit(){
+  editing = null; $("entryForm").reset();
+  $("save").textContent = "Add entry"; $("cancel").hidden = true;
+}
+
+const params = () => `days=${$("days").value}&day=${$("day").value}`;
+async function load(){
+  data = await (await fetch("/data?"+params())).json();
+  render();
+}
+async function post(action, body){
+  const res = await fetch("/"+action, {method:"POST", headers:{"X-Screentime":"1"}, body:JSON.stringify(body)});
+  if(!res.ok){ alert((await res.json()).error || "That did not work."); return false; }
+  await load(); return true;
+}
+
+function showReport(report){
+  REPORT = data = report;
+  document.querySelectorAll(".live").forEach(n => n.hidden = true);
+  render();
+}
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+async function unlock(password){
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:bytes(LOCKED.salt), iterations:LOCKED.rounds},
+    base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:bytes(LOCKED.iv)}, key, bytes(LOCKED.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+if(LOCKED){
+  $("app").hidden = true; $("lock").hidden = false;
+  $("unlock").onsubmit = async ev => {
+    ev.preventDefault();
+    $("wrong").textContent = "Opening…";
+    try {
+      const report = await unlock($("password").value);
+      $("lock").hidden = true; $("app").hidden = false;
+      showReport(report);
+    } catch { $("wrong").textContent = "Wrong password."; }
+  };
+} else if(REPORT){
+  showReport(REPORT);
+} else {
+  $("day").value = localDay(new Date());
+  $("days").onchange = $("day").onchange = load;
+  $("cancel").onclick = stopEdit;
+  $("entryForm").onsubmit = async ev => {
+    ev.preventDefault();
+    const body = Object.fromEntries(new FormData(ev.target));
+    if(editing) body.id = editing;
+    if(await post(editing ? "edit" : "add", body)) stopEdit();
+  };
+  $("limitForm").onsubmit = async ev => {
+    ev.preventDefault();
+    if(await post("limit", Object.fromEntries(new FormData(ev.target)))) ev.target.reset();
+  };
+  $("export").onclick = () => location.href = `/report?${params()}&titles=${$("titles").checked?1:0}`;
+  load();
+  // Refresh, but not while a list is open or something is being typed.
+  setInterval(() => {
+    if(!editing && !document.querySelector("details[open]") && document.activeElement.tagName !== "INPUT") load();
+  }, 15000);
+}
+</script>
+</body>
+</html>
